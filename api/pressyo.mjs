@@ -71,14 +71,14 @@ const OLLAMA_API_KEY = process.env.OLLAMA_API_KEY || "";
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.2";
 const OLLAMA_TIMEOUT_MS = 8000;
 
-// Tier 2: Groq LPU Inference (ultra-low-latency Llama 3.3 secondary failover)
+// Tier 2: Groq LPU Inference (ultra-low-latency GPT-OSS secondary failover)
 const GROQ_API_KEY = process.env.GROQ_API_KEY || "";
-const GROQ_MODEL = process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
+const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const GROQ_TIMEOUT_MS = 10000;
 
 // Tier 3: Google Gemini (high-availability cloud tertiary failover)
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash";
 const GEMINI_TIMEOUT_MS = 12000;
 
 const EDITION_VOICE = {
@@ -585,7 +585,7 @@ ${catalog}`;
 
     // 3-Tier LLM Failover Cascade:
     //   1. Ollama (self-hosted / Cloudflare Tunnel / Ollama Cloud)
-    //   2. Groq   (ultra-low-latency Llama 3.3 LPU)
+    //   2. Groq   (ultra-low-latency GPT-OSS LPU)
     //   3. Gemini (high-availability Google Cloud fallback)
     let text, source, modelUsed;
     const providerErrors = {};

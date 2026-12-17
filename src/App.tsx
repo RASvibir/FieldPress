@@ -3139,7 +3139,7 @@ export const FieldPressMaster: React.FC = () => {
   // =========================================================================
   const formatSourceLabel = (src?: string | null, model?: string | null) => {
     if (src === "ollama") return `🟢 Ollama (${model || "local"})`;
-    if (src === "groq") return `⚡ Groq LPU (${model || "llama-3.3-70b"})`;
+    if (src === "groq") return `⚡ Groq LPU (${model || "gpt-oss-120b"})`;
     if (src === "gemini") return `✨ Gemini (${model || "flash"})`;
     return "Pressy'o AI";
   };
@@ -4471,7 +4471,10 @@ export const FieldPressMaster: React.FC = () => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
           });
-      if (!res.ok) throw new Error(editingPublishedId ? "update failed" : "publish failed");
+      if (!res.ok) {
+        console.error("Publish response:", res.status, await res.text().catch(() => ""));
+        throw new Error(`HTTP ${res.status}`);
+      }
       const { dispatch: published } = await res.json();
 
       if (editingDraftId) {
@@ -4510,8 +4513,9 @@ export const FieldPressMaster: React.FC = () => {
       }
       setEditingPublishedId(null);
       setTimeout(() => setSavedSuccessToast(""), 3500);
-    } catch {
-      setFormValidationError("Couldn't publish — check your connection and try again.");
+    } catch (err) {
+      console.error("Publish failed:", err);
+      setFormValidationError(`Couldn't publish — ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsSubmittingPressie(false);
     }
