@@ -5,6 +5,7 @@
 // never reaches the server at all).
 
 import { neon } from "@neondatabase/serverless";
+import { getAuthenticatedAccount } from "./_lib/auth.mjs";
 
 const sql = neon(process.env.DATABASE_URL);
 
@@ -13,6 +14,18 @@ function clean(str, max) {
   const trimmed = str.trim();
   if (!trimmed) return null;
   return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
+
+// Only plain https image URLs may reach og:image (no javascript:/data:/http:).
+function cleanImageUrl(value) {
+  const raw = clean(value, 2000);
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 export default async function handler(req, res) {
@@ -37,7 +50,21 @@ export default async function handler(req, res) {
     const author = clean(body.author, 200);
     const callsign = clean(body.callsign, 100);
     const editionStyle = clean(body.editionStyle, 50) || "newspaper";
-    const imageUrl = clean(body.imageUrl, 2000);
+    const imageUrl = cleanImageUrl(body.imageUrl);
+
+    // A dispatch that exists server-side can only have its share metadata
+    // changed by its owner. Dispatches that only live in localStorage have no
+    // server row, so those stay open to the (best-effort) anonymous sync.
+    const existing = await sql`
+      SELECT account_id FROM fieldpress_dispatches WHERE id = ${id} LIMIT 1
+    `;
+    if (existing.length > 0) {
+      const caller = await getAuthenticatedAccount(req);
+      if (!caller || caller.id !== existing[0].account_id) {
+        res.status(403).json({ error: "Not allowed." });
+        return;
+      }
+    }
 
     await sql`
       INSERT INTO dispatch_share_meta
@@ -58,6 +85,7 @@ export default async function handler(req, res) {
 
     res.status(200).json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err?.message || "Unknown server error" });
+    console.error("sync-dispatch failed:", err);
+    res.status(500).json({ error: "Server error." });
   }
 }

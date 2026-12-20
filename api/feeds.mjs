@@ -19,6 +19,13 @@ import wireSources from "./_lib/wireSources.mjs";
 const sql = neon(process.env.DATABASE_URL);
 const WIRE_ACCOUNT_ID = "wire-system-account";
 
+// Bound a single sync run so a large first fill cannot hit the function time
+// limit. Items already stored are skipped on later runs, so a partial run just
+// continues next time.
+const SYNC_BUDGET_MS = Number(process.env.WIRE_SYNC_BUDGET_MS) || 40000;
+const MAX_NEW_PER_RUN = Number(process.env.WIRE_MAX_NEW_PER_RUN) || 60;
+const budgetSpent = (ctx) => Date.now() > ctx.deadline || ctx.remaining <= 0;
+
 function clean(str, max) {
   if (typeof str !== "string") return null;
   const trimmed = str.trim();
@@ -26,8 +33,9 @@ function clean(str, max) {
   return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
 }
 
-async function syncSource(source) {
+async function syncSource(source, ctx) {
   let inserted = 0;
+  if (budgetSpent(ctx)) return { source: source.name, ok: true, inserted, skipped: true };
   try {
     const res = await fetch(source.url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return { source: source.name, ok: false, error: `HTTP ${res.status}` };
@@ -35,32 +43,49 @@ async function syncSource(source) {
     const items = parseRss(xml).slice(0, 20); // cap per-sync-run per source
 
     for (const item of items) {
-      const existing = await sql`
-        SELECT id FROM fieldpress_dispatches WHERE source_url = ${item.link} LIMIT 1
-      `;
-      if (existing.length > 0) continue;
+      if (budgetSpent(ctx)) return { source: source.name, ok: true, inserted, partial: true };
+      // One malformed item must not abort the rest of the source.
+      try {
+        let link;
+        try {
+          const u = new URL(item.link);
+          if (!/^https?:$/.test(u.protocol)) continue;
+          link = u.toString();
+        } catch {
+          continue;
+        }
+        const existing = await sql`
+          SELECT id FROM fieldpress_dispatches WHERE source_url = ${link} LIMIT 1
+        `;
+        if (existing.length > 0) continue;
 
-      const embed = await resolveEmbed(item.link);
-      const id = crypto.randomUUID();
-      const title = clean(item.title, 300) || "Untitled";
-      const content = clean(item.description, 5000) || title;
-      const author = clean(source.name, 200) || "External Source";
-      const callsign = "@wire";
-      const bureau = clean(new URL(item.link).hostname.replace(/^www\./, ""), 200);
-      const category = clean(source.category, 100) || "Wire";
+        const embed = await resolveEmbed(link);
+        const id = crypto.randomUUID();
+        const title = clean(item.title, 300) || "Untitled";
+        const content = clean(item.description, 5000) || title;
+        const author = clean(source.name, 200) || "External Source";
+        const callsign = "@wire";
+        const bureau = clean(new URL(link).hostname.replace(/^www\./, ""), 200);
+        const category = clean(source.category, 100) || "Wire";
+        const published =
+          item.pubDate instanceof Date && !Number.isNaN(item.pubDate.getTime()) ? item.pubDate : new Date();
 
-      await sql`
-        INSERT INTO fieldpress_dispatches
-          (id, account_id, title, category, author, callsign, bureau, content,
-           image_url, edition_style, sharing_option, source_url, embed_type, embed_data,
-           created_at, updated_at)
-        VALUES
-          (${id}, ${WIRE_ACCOUNT_ID}, ${title}, ${category}, ${author}, ${callsign}, ${bureau}, ${content},
-           ${embed?.embed_data?.thumbnail_url || null}, 'wire', 'fork', ${item.link},
-           ${embed?.embed_type || null}, ${embed?.embed_data ? JSON.stringify(embed.embed_data) : null},
-           ${item.pubDate || new Date()}, now())
-      `;
-      inserted++;
+        await sql`
+          INSERT INTO fieldpress_dispatches
+            (id, account_id, title, category, author, callsign, bureau, content,
+             image_url, edition_style, sharing_option, source_url, embed_type, embed_data,
+             created_at, updated_at)
+          VALUES
+            (${id}, ${WIRE_ACCOUNT_ID}, ${title}, ${category}, ${author}, ${callsign}, ${bureau}, ${content},
+             ${embed?.embed_data?.thumbnail_url || null}, 'wire', 'fork', ${link},
+             ${embed?.embed_type || null}, ${embed?.embed_data ? JSON.stringify(embed.embed_data) : null},
+             ${published}, now())
+        `;
+        inserted++;
+        ctx.remaining--;
+      } catch (itemErr) {
+        console.error(`wire item failed (${source.name}):`, itemErr?.message);
+      }
     }
     return { source: source.name, ok: true, inserted };
   } catch (err) {
@@ -88,10 +113,12 @@ export default async function handler(req, res) {
       return;
     }
     const results = [];
+    const ctx = { deadline: Date.now() + SYNC_BUDGET_MS, remaining: MAX_NEW_PER_RUN };
     for (const source of wireSources) {
-      results.push(await syncSource(source));
+      results.push(await syncSource(source, ctx));
     }
-    res.status(200).json({ ok: true, results });
+    const partial = results.some((r) => r.partial || r.skipped);
+    res.status(200).json({ ok: true, partial, results });
     return;
   }
 
