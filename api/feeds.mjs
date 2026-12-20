@@ -44,33 +44,48 @@ async function syncSource(source, ctx) {
 
     for (const item of items) {
       if (budgetSpent(ctx)) return { source: source.name, ok: true, inserted, partial: true };
-      const existing = await sql`
-        SELECT id FROM fieldpress_dispatches WHERE source_url = ${item.link} LIMIT 1
-      `;
-      if (existing.length > 0) continue;
+      // One malformed item must not abort the rest of the source.
+      try {
+        let link;
+        try {
+          const u = new URL(item.link);
+          if (!/^https?:$/.test(u.protocol)) continue;
+          link = u.toString();
+        } catch {
+          continue;
+        }
+        const existing = await sql`
+          SELECT id FROM fieldpress_dispatches WHERE source_url = ${link} LIMIT 1
+        `;
+        if (existing.length > 0) continue;
 
-      const embed = await resolveEmbed(item.link);
-      const id = crypto.randomUUID();
-      const title = clean(item.title, 300) || "Untitled";
-      const content = clean(item.description, 5000) || title;
-      const author = clean(source.name, 200) || "External Source";
-      const callsign = "@wire";
-      const bureau = clean(new URL(item.link).hostname.replace(/^www\./, ""), 200);
-      const category = clean(source.category, 100) || "Wire";
+        const embed = await resolveEmbed(link);
+        const id = crypto.randomUUID();
+        const title = clean(item.title, 300) || "Untitled";
+        const content = clean(item.description, 5000) || title;
+        const author = clean(source.name, 200) || "External Source";
+        const callsign = "@wire";
+        const bureau = clean(new URL(link).hostname.replace(/^www\./, ""), 200);
+        const category = clean(source.category, 100) || "Wire";
+        const published =
+          item.pubDate instanceof Date && !Number.isNaN(item.pubDate.getTime()) ? item.pubDate : new Date();
 
-      await sql`
-        INSERT INTO fieldpress_dispatches
-          (id, account_id, title, category, author, callsign, bureau, content,
-           image_url, edition_style, sharing_option, source_url, embed_type, embed_data,
-           created_at, updated_at)
-        VALUES
-          (${id}, ${WIRE_ACCOUNT_ID}, ${title}, ${category}, ${author}, ${callsign}, ${bureau}, ${content},
-           ${embed?.embed_data?.thumbnail_url || null}, 'wire', 'fork', ${item.link},
-           ${embed?.embed_type || null}, ${embed?.embed_data ? JSON.stringify(embed.embed_data) : null},
-           ${item.pubDate || new Date()}, now())
-      `;
-      inserted++;
-      ctx.remaining--;
+        await sql`
+          INSERT INTO fieldpress_dispatches
+            (id, account_id, title, category, author, callsign, bureau, content,
+             image_url, edition_style, sharing_option, source_url, embed_type, embed_data,
+             created_at, updated_at)
+          VALUES
+            (${id}, ${WIRE_ACCOUNT_ID}, ${title}, ${category}, ${author}, ${callsign}, ${bureau}, ${content},
+             ${embed?.embed_data?.thumbnail_url || null}, 'wire', 'fork', ${link},
+             ${embed?.embed_type || null}, ${embed?.embed_data ? JSON.stringify(embed.embed_data) : null},
+             ${published}, now())
+        `;
+        inserted++;
+        ctx.remaining--;
+      } catch (itemErr) {
+        console.error(`wire item failed (${source.name}):`, itemErr?.message);
+      }
     }
     return { source: source.name, ok: true, inserted };
   } catch (err) {

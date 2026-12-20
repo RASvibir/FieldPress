@@ -165,7 +165,7 @@ export default async function handler(req, res) {
       `
     ]);
 
-    const row = metaRows[0] || dispatchRows[0];
+    const row = dispatchRows[0] || metaRows[0];
     if (!row) {
       res.status(200).send(
         renderPage({
@@ -192,11 +192,14 @@ export default async function handler(req, res) {
     if (row.author) descParts.push(`— ${row.author}${row.callsign ? ` (@${row.callsign})` : ""}`);
     const description = descParts.join(" • ").slice(0, 300);
 
+    const candidateImage = row.image_url || dispRow.image_url || embedData.thumbnail_url || "";
+    const image = /^https:\/\//i.test(String(candidateImage)) ? candidateImage : FALLBACK_IMAGE;
+
     res.status(200).send(
       renderPage({
         title,
         description,
-        image: row.image_url || dispRow.image_url || embedData.thumbnail_url || FALLBACK_IMAGE,
+        image,
         videoUrl,
         spaUrl,
         canonicalUrl,
