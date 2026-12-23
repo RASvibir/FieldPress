@@ -2,6 +2,8 @@
 
 > Autonomous Field Bureau, Dispatches, and Telemetry Platform for Independent Correspondents.
 
+**Live:** [https://fieldpress.myrizzume.me](https://fieldpress.myrizzume.me)
+
 ## What this is
 
 FieldPress is a single-page web app (Vite + React) backed by Vercel serverless functions and a Neon Postgres database (via Drizzle). No monorepo, no separate API server, no shipped desktop client — see [`docs/architecture.md`](./docs/architecture.md) for the full breakdown, including what's been tried and reverted.
