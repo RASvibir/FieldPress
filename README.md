@@ -2,7 +2,7 @@
 
 > Autonomous Field Bureau, Dispatches, and Telemetry Platform for Independent Correspondents.
 
-**Live:** [https://fieldpress.myrizzume.me](https://fieldpress.myrizzume.me)
+**Live:** [https://fieldpress.studio](https://fieldpress.studio)
 
 ## What this is
 
